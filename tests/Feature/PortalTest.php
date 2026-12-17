@@ -74,10 +74,11 @@ class PortalTest extends TestCase
         Notification::assertSentTo($client, VerifyEmail::class);
         $this->get(URL::temporarySignedRoute('verification.verify', now()->addMinutes(30), ['id' => $client->id, 'hash' => sha1($client->email)]))->assertRedirect('/onboarding');
         $this->post('/onboarding/'.$client->id.'/details', ['name' => 'Sophia Bennett', 'phone' => '12345', 'address' => 'Test address'])->assertRedirect();
-        $this->post('/onboarding/'.$client->id.'/submit')->assertStatus(422);
+        $this->post('/onboarding/'.$client->id.'/submit')->assertRedirect()->assertSessionHasErrors(['document_identity', 'document_address']);
         foreach (['identity', 'address'] as $purpose) {
             $this->post('/onboarding/'.$client->id.'/documents', ['purpose' => $purpose, 'label' => $purpose === 'identity' ? 'Passport' : 'Utility bill', 'file' => UploadedFile::fake()->create($purpose.'.pdf', 10, 'application/pdf')])->assertRedirect();
         }
+        $this->get('/onboarding')->assertOk()->assertDontSee('aria-describedby="onboarding-requirements"', false);
         $this->post('/onboarding/'.$client->id.'/submit')->assertRedirect();
         $this->get('/deals')->assertRedirect('/onboarding');
         $this->post('/onboarding/'.$client->id.'/details', ['name' => 'Changed', 'phone' => '123', 'address' => 'Changed'])->assertStatus(409);
@@ -88,6 +89,29 @@ class PortalTest extends TestCase
         $document = PortalEntry::where('client_id', $client->id)->whereHas('documentVersion', fn ($q) => $q->where('onboarding_purpose', 'identity'))->first();
         $this->assertSame('staff', $document->data['visibility']);
         $this->get('/documents/'.$document->id.'/download')->assertNotFound();
+    }
+
+    public function test_incomplete_onboarding_shows_checklist_and_redirects_with_validation_errors(): void
+    {
+        $client = $this->actor('client');
+        $client->clientProfile->update(['onboarding_status' => 'draft', 'phone' => null, 'address' => null]);
+        $client->forceFill(['email_verified_at' => null])->save();
+        $this->actingAs($client->fresh());
+        $this->get('/onboarding')->assertOk()
+            ->assertSee('Verify the client email before submitting onboarding.')
+            ->assertSee('aria-describedby="onboarding-requirements"', false)
+            ->assertSee('disabled', false);
+        $events = DB::table('audit_events')->count();
+        $notifications = DB::table('portal_notifications')->count();
+        $this->from('/onboarding')->post('/onboarding/'.$client->id.'/submit')
+            ->assertRedirect('/onboarding')
+            ->assertSessionHasErrors(['email', 'phone', 'address', 'document_identity', 'document_address']);
+        $this->get('/onboarding')->assertOk()->assertSee('Verify the client email before submitting onboarding.');
+        $this->postJson('/onboarding/'.$client->id.'/submit')->assertUnprocessable()
+            ->assertJsonValidationErrors(['email', 'phone', 'address', 'document_identity', 'document_address']);
+        $this->assertSame('draft', $client->clientProfile->fresh()->onboarding_status);
+        $this->assertSame($events, DB::table('audit_events')->count());
+        $this->assertSame($notifications, DB::table('portal_notifications')->count());
     }
 
     public function test_private_downloads_and_assignment_isolation(): void

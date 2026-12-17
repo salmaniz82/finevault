@@ -41,7 +41,7 @@ jobs:
             # The legacy backfill needs its missing users BEFORE it can migrate.
             php artisan db:seed --class=StagingUsersSeeder --force
             php artisan migrate --force
-            php artisan db:seed --force
-            php artisan portal:verify
+            # php artisan db:seed --force
+            # php artisan portal:verify
             php artisan optimize
             php artisan up

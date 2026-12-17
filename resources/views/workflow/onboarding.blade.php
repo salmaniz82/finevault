@@ -17,7 +17,9 @@
 @endforeach
 </section>@endif
 </div><div><section class="card card-content"><h2>4. Admin review</h2><p>Agreement access is enabled after admin approval. Holdings require their signed agreement and admin release.</p>
-@if(in_array($profile->onboarding_status,['draft','returned']))<form method="post" action="/onboarding/{{ $client->id }}/submit">@csrf<button class="primary">Submit onboarding</button></form>
+@if(in_array($profile->onboarding_status,['draft','returned']))
+@if($checklistErrors)<div id="onboarding-requirements"><p>Complete these steps before submitting:</p><ul>@foreach($checklistErrors as $message)<li>{{ $message }}</li>@endforeach</ul></div>@endif
+<form method="post" action="/onboarding/{{ $client->id }}/submit">@csrf<button class="primary" @disabled(count($checklistErrors) > 0) @if($checklistErrors) aria-describedby="onboarding-requirements" @endif>Submit onboarding</button></form>
 @elseif($profile->onboarding_status === 'submitted')<p>Waiting for admin review. Details are locked while under review.</p>@endif
 @if(auth()->user()->role === 'admin' && $profile->onboarding_status === 'submitted')<form method="post" action="/onboarding/{{ $client->id }}/review">@csrf<label>Review note<input name="reason" maxlength="1000"></label><div class="form-actions"><button class="secondary" name="decision" value="returned">Return for correction</button><button class="primary" name="decision" value="approved">Approve onboarding</button></div></form>@endif
 @if($profile->onboarding_status === 'approved')<a class="text-link" href="{{ auth()->user()->role === 'client' ? '/deals' : '/client/'.$client->id }}">Continue →</a>@endif

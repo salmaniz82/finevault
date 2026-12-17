@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class OnboardingController extends Controller
 {
@@ -25,7 +26,8 @@ class OnboardingController extends Controller
         $submissions = PortalEntry::where('client_id', $client->id)->where('kind', 'document')
             ->whereHas('documentVersion', fn ($q) => $q->whereNotNull('onboarding_purpose'))->latest()->get();
 
-        return view('workflow.onboarding', ['title' => 'Client onboarding', 'client' => $client, 'profile' => $client->clientProfile, 'submissions' => $submissions]);
+        return view('workflow.onboarding', ['title' => 'Client onboarding', 'client' => $client, 'profile' => $client->clientProfile, 'submissions' => $submissions,
+            'checklistErrors' => $this->checklistErrors($client, $client->clientProfile)]);
     }
 
     public function save(Request $request, int $id)
@@ -89,13 +91,31 @@ class OnboardingController extends Controller
 
     private function complete(User $client, $profile): void
     {
-        abort_unless($client->fresh()->hasVerifiedEmail(), 422, 'Verify the client email first.');
-        foreach (array_keys(config('onboarding.personal_fields')) as $field) {
-            abort_unless(filled($field === 'name' ? $client->name : $profile->$field), 422, 'Complete the personal details first.');
+        if ($errors = $this->checklistErrors($client->fresh(), $profile)) {
+            throw ValidationException::withMessages($errors);
         }
-        foreach (array_keys(config('onboarding.document_purposes')) as $purpose) {
-            abort_unless(DB::table('document_versions')->where('client_id', $client->id)->where('onboarding_purpose', $purpose)->exists(), 422, 'Provide identity and address proof first.');
+    }
+
+    private function checklistErrors(User $client, $profile): array
+    {
+        $errors = [];
+        if (! $client->hasVerifiedEmail()) {
+            $errors['email'] = 'Verify the client email before submitting onboarding.';
         }
+        foreach (config('onboarding.personal_fields') as $field => $label) {
+            if (! filled($field === 'name' ? $client->name : $profile->$field)) {
+                $errors[$field] = 'Save the '.$label.' in personal details.';
+            }
+        }
+        $purposes = DB::table('document_versions')->where('client_id', $client->id)
+            ->whereNotNull('onboarding_purpose')->pluck('onboarding_purpose')->all();
+        foreach (config('onboarding.document_purposes') as $purpose => $label) {
+            if (! in_array($purpose, $purposes, true)) {
+                $errors['document_'.$purpose] = 'Upload '.$label.' before submitting onboarding.';
+            }
+        }
+
+        return $errors;
     }
 
     public function review(Request $request, int $id)
